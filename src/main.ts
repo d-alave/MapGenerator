@@ -17,6 +17,7 @@ import { saveAs } from 'file-saver';
 
 class Main {
     private readonly STARTING_WIDTH = 1440;  // Initially zooms in if width > STARTING_WIDTH
+    private readonly STARTING_ZOOM_SCALE = 2;  // Show 40% of the default world area on load
 
     // UI
     private gui: dat.GUI = new dat.GUI({width: 300});
@@ -34,6 +35,7 @@ class Main {
     // Options
     private imageScale = 3;  // Multiplier for res of downloaded image
     public highDPI = false;  // Increases resolution for hiDPI displays
+    private seed = 42;
 
     // Style options
     private canvas: HTMLCanvasElement;
@@ -70,11 +72,10 @@ class Main {
         this.canvas = document.getElementById(Util.CANVAS_ID) as HTMLCanvasElement;
         this.tensorCanvas = new DefaultCanvasWrapper(this.canvas);
         
-        // Make sure we're not too zoomed out for large resolutions
+        // Set starting zoom: scale up to show 40% of the default world area
         const screenWidth = this.domainController.screenDimensions.x;
-        if (screenWidth > this.STARTING_WIDTH) {
-            this.domainController.zoom = screenWidth / this.STARTING_WIDTH;
-        }
+        const baseZoom = screenWidth > this.STARTING_WIDTH ? screenWidth / this.STARTING_WIDTH : 1;
+        this.domainController.zoom = baseZoom * this.STARTING_ZOOM_SCALE;
 
         // Style setup
         this.styleFolder.add(this, 'colourScheme', Object.keys(ColourSchemes)).onChange((val: string) => this.changeColourScheme(val));
@@ -101,17 +102,34 @@ class Main {
         this.styleFolder.add(this, 'cameraY', -15, 15).step(1).onChange(() => this.setCameraDirection());
 
 
+        // Seed the PRNG before anything random is called
+        Util.setSeed(this.seed);
+
         const noiseParamsPlaceholder: NoiseParams = {  // Placeholder values for park + water noise
             globalNoise: false,
             noiseSizePark: 20,
             noiseAnglePark: 90,
             noiseSizeGlobal: 30,
-            noiseAngleGlobal: 20
+            noiseAngleGlobal: 20,
+            roadNoise: true,
+            noiseSizeRoad: 300,
+            noiseAngleRoad: 5,
         };
 
         this.tensorField = new TensorFieldGUI(this.tensorFolder, this.dragController, true, noiseParamsPlaceholder);
+        this.tensorField.reseed(this.seed);
+
+        // Road Noise sub-folder in Tensor Field folder
+        const roadNoiseFolder = this.tensorFolder.addFolder('Road Noise');
+        roadNoiseFolder.add(noiseParamsPlaceholder, 'roadNoise').name('Enabled');
+        roadNoiseFolder.add(noiseParamsPlaceholder, 'noiseSizeRoad', 10, 1000).name('Scale');
+        roadNoiseFolder.add(noiseParamsPlaceholder, 'noiseAngleRoad', 0, 45).name('Angle (deg)');
         this.mainGui = new MainGUI(this.roadsFolder, this.tensorField, () => this.tensorFolder.close());
 
+        this.optionsFolder.add(this, 'seed').step(1).name('Seed').onChange((s: number) => {
+            Util.setSeed(s);
+            this.tensorField.reseed(s);
+        });
         this.optionsFolder.add(this.tensorField, 'drawCentre');
         this.optionsFolder.add(this, 'highDPI').onChange((high: boolean) => this.changeCanvasScale(high));
         

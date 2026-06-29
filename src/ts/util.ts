@@ -12,6 +12,25 @@ export default class Util {
     // How far to integrate streamlines beyond screen - for making buildings reach the edge
     static readonly DRAW_INFLATE_AMOUNT = 1.2;
 
+    // Seeded PRNG (Mulberry32)
+    static seed: number = 42;
+    static rng: () => number = Util._buildRng(42);
+
+    private static _buildRng(seed: number): () => number {
+        let s = seed >>> 0;
+        return (): number => {
+            s += 0x6D2B79F5;
+            let t = Math.imul(s ^ (s >>> 15), 1 | s);
+            t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    static setSeed(seed: number): void {
+        Util.seed = seed;
+        Util.rng = Util._buildRng(seed);
+    }
+
     // Refresh dat.GUI values
     static updateGui(gui: dat.GUI): void {
         if (gui.__controllers) {
@@ -33,7 +52,7 @@ export default class Util {
     }
 
     static randomRange(max: number, min=0): number {
-        return (Math.random() * (max - min)) + min;
+        return (Util.rng() * (max - min)) + min;
     }
 
 

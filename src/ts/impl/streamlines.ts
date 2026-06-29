@@ -3,6 +3,7 @@ import * as simplify from 'simplify-js';
 import Vector from '../vector';
 import GridStorage from './grid_storage';
 import FieldIntegrator from './integrator';
+import Util from '../util';
 
 interface StreamlineIntegration {
     seed: Vector;
@@ -298,8 +299,8 @@ export default class StreamlineGenerator {
     protected samplePoint(): Vector {
         // TODO better seeding scheme
         return new Vector(
-            Math.random() * this.worldDimensions.x,
-            Math.random() * this.worldDimensions.y)
+            Util.randomRange(this.worldDimensions.x),
+            Util.randomRange(this.worldDimensions.y))
             .add(this.origin);
     }
  
@@ -453,7 +454,7 @@ export default class StreamlineGenerator {
 
         // Whether or not to test validity using both grid storages
         // (Collide with both major and minor)
-        const collideBoth = Math.random() < this.params.collideEarly;
+        const collideBoth = Util.randomRange(1) < this.params.collideEarly;
 
         const d = this.integrator.integrate(seed, major);
 

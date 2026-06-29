@@ -1,4 +1,5 @@
 import * as log from 'loglevel';
+import Util from '../util';
 import DomainController from './domain_controller';
 import TensorField from '../impl/tensor_field';
 import {RK4Integrator} from '../impl/integrator';
@@ -208,13 +209,13 @@ export default class MainGUI {
             if (polygons.length > this.numBigParks) {
                 if (this.clusterBigParks) {
                     // Group in adjacent polygons 
-                    const parkIndex = Math.floor(Math.random() * (polygons.length - this.numBigParks));
+                    const parkIndex = Math.floor(Util.randomRange(polygons.length - this.numBigParks));
                     for (let i = parkIndex; i < parkIndex + this.numBigParks; i++) {
                         this.bigParks.push(polygons[i]);    
                     }
                 } else {
                     for (let i = 0; i < this.numBigParks; i++) {
-                        const parkIndex = Math.floor(Math.random() * polygons.length);
+                        const parkIndex = Math.floor(Util.randomRange(polygons.length));
                         this.bigParks.push(polygons[parkIndex]);
                     }
                 }
@@ -225,7 +226,7 @@ export default class MainGUI {
             // Small parks
             this.smallParks = [];
             for (let i = 0; i < this.numSmallParks; i++) {
-                const parkIndex = Math.floor(Math.random() * polygons.length);
+                const parkIndex = Math.floor(Util.randomRange(polygons.length));
                 this.smallParks.push(polygons[parkIndex]);
             }
         }

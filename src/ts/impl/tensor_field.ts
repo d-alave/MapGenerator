@@ -12,6 +12,9 @@ export interface NoiseParams {
     noiseAnglePark: number;  // Degrees
     noiseSizeGlobal: number;
     noiseAngleGlobal: number;
+    roadNoise: boolean;
+    noiseSizeRoad: number;
+    noiseAngleRoad: number;  // Degrees
 }
 
 /**
@@ -31,6 +34,10 @@ export default class TensorField {
 
     constructor(public noiseParams: NoiseParams) {
         this.noise = new SimplexNoise();
+    }
+
+    reseed(seed: number): void {
+        this.noise = new SimplexNoise(String(seed));
     }
 
     /**
@@ -104,6 +111,10 @@ export default class TensorField {
 
         if (this.noiseParams.globalNoise) {
             tensorAcc.rotate(this.getRotationalNoise(point, this.noiseParams.noiseSizeGlobal, this.noiseParams.noiseAngleGlobal));
+        }
+
+        if (this.noiseParams.roadNoise) {
+            tensorAcc.rotate(this.getRotationalNoise(point, this.noiseParams.noiseSizeRoad, this.noiseParams.noiseAngleRoad));
         }
 
         return tensorAcc;

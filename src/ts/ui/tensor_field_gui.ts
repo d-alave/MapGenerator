@@ -15,6 +15,7 @@ export default class TensorFieldGUI extends TensorField {
     private TENSOR_LINE_DIAMETER = 20;
     private TENSOR_SPAWN_SCALE = 0.7;  // How much to shrink worldDimensions to find spawn point
     private domainController = DomainController.getInstance();
+    private removeFieldCallbacks: Array<() => void> = [];
 
     constructor(private guiFolder: dat.GUI, private dragController: DragController,
         public drawCentre: boolean, noiseParams: NoiseParams) {
@@ -75,7 +76,7 @@ export default class TensorFieldGUI extends TensorField {
      */
     private randomLocation(): Vector {
         const size = this.domainController.worldDimensions.multiplyScalar(this.TENSOR_SPAWN_SCALE);
-        const location = new Vector(Math.random(), Math.random()).multiply(size);
+        const location = new Vector(Util.randomRange(1), Util.randomRange(1)).multiply(size);
         const newOrigin = this.domainController.worldDimensions.multiplyScalar((1 - this.TENSOR_SPAWN_SCALE) / 2);
         return location.add(this.domainController.origin).add(newOrigin);
     }
@@ -142,7 +143,10 @@ export default class TensorFieldGUI extends TensorField {
             field.dragMoveListener.bind(field),
             field.dragStartListener.bind(field)
         );
-        const removeFieldObj = {remove: () => this.removeFieldGUI(field, deregisterDrag)};
+        const removeCallback = () => this.removeFieldGUI(field, deregisterDrag);
+        this.removeFieldCallbacks.push(removeCallback);
+
+        const removeFieldObj = {remove: removeCallback};
         
         // Give dat gui removeField button
         folder.add(removeFieldObj, 'remove');
@@ -157,12 +161,11 @@ export default class TensorFieldGUI extends TensorField {
     }
 
     reset(): void {
-        // TODO kind of hacky - calling remove callbacks from gui object, should store callbacks
-        // in addfield and call them (requires making sure they're idempotent)
-        for (const fieldFolderName in this.guiFolder.__folders) {
-            const fieldFolder = this.guiFolder.__folders[fieldFolderName];
-            (fieldFolder.__controllers[0] as any).initialValue();
+        // Call each stored remove callback to cleanly tear down fields and their GUI folders
+        for (const removeCallback of this.removeFieldCallbacks) {
+            removeCallback();
         }
+        this.removeFieldCallbacks = [];
 
         super.reset();
     }

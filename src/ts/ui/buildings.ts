@@ -5,6 +5,8 @@ import Graph from '../impl/graph';
 import Vector from '../vector';
 import PolygonFinder from '../impl/polygon_finder';
 import {PolygonParams} from '../impl/polygon_finder';
+import LotGenerator from '../impl/lot_generator';
+import {LotParams} from '../impl/lot_generator';
 
 
 export interface BuildingModel {
@@ -80,6 +82,7 @@ class BuildingModels {
  */
 export default class Buildings {
     private polygonFinder: PolygonFinder;
+    private lotGenerator: LotGenerator;
     private allStreamlines: Vector[][] = [];
     private domainController = DomainController.getInstance();
     private preGenerateCallback: () => any = () => {};
@@ -90,8 +93,15 @@ export default class Buildings {
     private buildingParams: PolygonParams = {
         maxLength: 20,
         minArea: 50,
-        shrinkSpacing: 4,
-        chanceNoDivide: 0.05,
+        shrinkSpacing: 2,
+        chanceNoDivide: 0,
+    };
+
+    private lotParams: LotParams = {
+        lotSize: 8,
+        roadSetback: 2,
+        lotGap: 1,
+        alleyWidth: 4,
     };
 
     constructor(private tensorField: TensorField,
@@ -102,8 +112,15 @@ export default class Buildings {
         folder.add({'AddBuildings': () => this.generate(this._animate)}, 'AddBuildings');
         folder.add(this.buildingParams, 'minArea');
         folder.add(this.buildingParams, 'shrinkSpacing');
-        folder.add(this.buildingParams, 'chanceNoDivide');
+
+        const lotFolder = folder.addFolder('Lots');
+        lotFolder.add(this.lotParams, 'lotSize', 2, 20).name('Lot Size');
+        lotFolder.add(this.lotParams, 'roadSetback', 0, 8).name('Setback');
+        lotFolder.add(this.lotParams, 'lotGap', 0, 4).name('Gap');
+        lotFolder.add(this.lotParams, 'alleyWidth', 2, 10).name('Alley Width');
+
         this.polygonFinder = new PolygonFinder([], this.buildingParams, this.tensorField);
+        this.lotGenerator = new LotGenerator(this.lotParams);
     }
 
     set animate(v: boolean) {
@@ -111,7 +128,7 @@ export default class Buildings {
     }
 
     get lots(): Vector[][] {
-        return this.polygonFinder.polygons.map(p => p.map(v => this.domainController.worldToScreen(v.clone())));
+        return this.lotGenerator.lots.map(p => p.map(v => this.domainController.worldToScreen(v.clone())));
     }
 
     /**
@@ -137,6 +154,7 @@ export default class Buildings {
 
     reset(): void {
         this.polygonFinder.reset();
+        this.lotGenerator.reset();
         this._models = new BuildingModels([]);
     }
 
@@ -145,19 +163,24 @@ export default class Buildings {
     }
 
     /**
-     * Finds blocks, shrinks and divides them to create building lots
+     * Finds blocks, shrinks them, then subdivides into frontage-strip lots
      */
     async generate(animate: boolean): Promise<void> {
         this.preGenerateCallback();
         this._models = new BuildingModels([]);
+        this.lotGenerator.reset();
         const g = new Graph(this.allStreamlines, this.dstep, true);
 
         this.polygonFinder = new PolygonFinder(g.nodes, this.buildingParams, this.tensorField);
         this.polygonFinder.findPolygons();
         await this.polygonFinder.shrink(animate);
-        await this.polygonFinder.divide(animate);
+
+        // Subdivide shrunk blocks into fixed-size square lots
+        const shrunkBlocks = this.polygonFinder.polygons;
+        this.lotGenerator.subdivide(shrunkBlocks, this.allStreamlines, this.buildingParams.shrinkSpacing);
+
         this.redraw();
-        this._models = new BuildingModels(this.polygonFinder.polygons);
+        this._models = new BuildingModels(this.lotGenerator.lots);
 
         this.postGenerateCallback();
     }

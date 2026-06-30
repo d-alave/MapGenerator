@@ -152,6 +152,24 @@ export default class PolygonUtil {
         }
     }
 
+    /**
+     * Split a polygon with a line from p1 to p2. Returns the two halves, or null if the line
+     * doesn't intersect the polygon in two places.
+     */
+    public static splitPolygon(poly: Vector[], p1: Vector, p2: Vector): [Vector[], Vector[]] | null {
+        try {
+            const polyArray = PolygonUtil.polygonToPolygonArray(poly);
+            const slices = PolyK.Slice(polyArray, p1.x, p1.y, p2.x, p2.y);
+            if (slices.length < 2) return null;
+            return [
+                PolygonUtil.polygonArrayToPolygon(slices[0]),
+                PolygonUtil.polygonArrayToPolygon(slices[1]),
+            ];
+        } catch {
+            return null;
+        }
+    }
+
     public static averagePoint(polygon: Vector[]): Vector {
         if (polygon.length === 0) return Vector.zeroVector();
         const sum = Vector.zeroVector();

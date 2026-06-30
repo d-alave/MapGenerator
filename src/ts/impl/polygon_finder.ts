@@ -159,6 +159,7 @@ export default class PolygonFinder {
         this._shrunkPolygons = [];
         this._dividedPolygons = [];
         const polygons = [];
+        let rejectedByLength = 0;
 
         for (const node of this.nodes) {
             if (node.adj.length < 2) continue;
@@ -167,8 +168,13 @@ export default class PolygonFinder {
                 if (polygon !== null && polygon.length < this.params.maxLength) {
                     this.removePolygonAdjacencies(polygon);
                     polygons.push(polygon.map(n => n.value.clone()));
+                } else if (polygon !== null) {
+                    rejectedByLength++;
                 }
             }
+        }
+        if (rejectedByLength > 0) {
+            log.warn(`PolygonFinder: ${rejectedByLength} polygons rejected (>= maxLength ${this.params.maxLength} vertices), kept ${polygons.length}`);
         }
 
         this._polygons = this.filterPolygonsByWater(polygons);

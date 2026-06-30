@@ -123,6 +123,9 @@ export default class MainGUI {
             allStreamlines.push(...this.minorRoads.allStreamlines);
             allStreamlines.push(...this.coastline.streamlinesWithSecondaryRoad);
             this.buildings.setAllStreamlines(allStreamlines);
+            // Wide roads (drawn at mainWidth) need extra lot clearance: main roads + coastline roads
+            const wideRoads = this.mainRoads.allStreamlines.concat(this.coastline.streamlinesWithSecondaryRoad);
+            this.buildings.setMainRoadStreamlines(wideRoads);
         });
 
         animateController.onChange((b: boolean) => {

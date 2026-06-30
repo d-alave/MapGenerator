@@ -7,6 +7,7 @@ import PolygonFinder from '../impl/polygon_finder';
 import {PolygonParams} from '../impl/polygon_finder';
 import LotGenerator from '../impl/lot_generator';
 import {LotParams} from '../impl/lot_generator';
+import Util from '../util';
 
 
 export interface BuildingModel {
@@ -27,7 +28,7 @@ class BuildingModels {
     constructor(lots: Vector[][]) {  // Lots in world space
         for (const lot of lots) {
             this._buildingModels.push({
-                height: Math.random() * 20 + 20,
+                height: Util.randomRange(20) + 20,
                 lotWorld: lot,
                 lotScreen: [],
                 roof: [],
@@ -84,6 +85,7 @@ export default class Buildings {
     private polygonFinder: PolygonFinder;
     private lotGenerator: LotGenerator;
     private allStreamlines: Vector[][] = [];
+    private mainRoadStreamlines: Vector[][] = [];
     private domainController = DomainController.getInstance();
     private preGenerateCallback: () => any = () => {};
     private postGenerateCallback: () => any = () => {};
@@ -98,9 +100,9 @@ export default class Buildings {
     };
 
     private lotParams: LotParams = {
-        lotSize: 8,
+        lotSize: 6,
         roadSetback: 2,
-        lotGap: 1,
+        lotGap: 0,
         alleyWidth: 4,
     };
 
@@ -116,7 +118,7 @@ export default class Buildings {
         const lotFolder = folder.addFolder('Lots');
         lotFolder.add(this.lotParams, 'lotSize', 2, 20).name('Lot Size');
         lotFolder.add(this.lotParams, 'roadSetback', 0, 8).name('Setback');
-        lotFolder.add(this.lotParams, 'lotGap', 0, 4).name('Gap');
+        lotFolder.add(this.lotParams, 'lotGap', 0, 4).name('Gap').step(0.5);
         lotFolder.add(this.lotParams, 'alleyWidth', 2, 10).name('Alley Width');
 
         this.polygonFinder = new PolygonFinder([], this.buildingParams, this.tensorField);
@@ -152,6 +154,10 @@ export default class Buildings {
         this.allStreamlines = s;
     }
 
+    setMainRoadStreamlines(s: Vector[][]): void {
+        this.mainRoadStreamlines = s;
+    }
+
     reset(): void {
         this.polygonFinder.reset();
         this.lotGenerator.reset();
@@ -177,7 +183,7 @@ export default class Buildings {
 
         // Subdivide shrunk blocks into fixed-size square lots
         const shrunkBlocks = this.polygonFinder.polygons;
-        this.lotGenerator.subdivide(shrunkBlocks, this.allStreamlines, this.buildingParams.shrinkSpacing);
+        this.lotGenerator.subdivide(shrunkBlocks, this.allStreamlines, this.mainRoadStreamlines, this.buildingParams.shrinkSpacing);
 
         this.redraw();
         this._models = new BuildingModels(this.lotGenerator.lots);

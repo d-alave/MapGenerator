@@ -93,7 +93,7 @@ export default class Buildings {
     private _blocks: Vector[][] = [];
 
     private buildingParams: PolygonParams = {
-        maxLength: 20,
+        maxLength: 120,  // large/curved blocks accumulate many perimeter vertices; outer map face is caught by LotGenerator's area guard
         minArea: 50,
         shrinkSpacing: 2,
         chanceNoDivide: 0,
@@ -104,6 +104,8 @@ export default class Buildings {
         roadSetback: 2,
         lotGap: 0,
         alleyWidth: 4,
+        deepLots: false,
+        maxLotDepth: 24,
     };
 
     constructor(private tensorField: TensorField,
@@ -120,6 +122,8 @@ export default class Buildings {
         lotFolder.add(this.lotParams, 'roadSetback', 0, 8).name('Setback');
         lotFolder.add(this.lotParams, 'lotGap', 0, 4).name('Gap').step(0.5);
         lotFolder.add(this.lotParams, 'alleyWidth', 2, 10).name('Alley Width');
+        lotFolder.add(this.lotParams, 'deepLots').name('Deep Lots');
+        lotFolder.add(this.lotParams, 'maxLotDepth', 6, 60).name('Max Lot Depth');
 
         this.polygonFinder = new PolygonFinder([], this.buildingParams, this.tensorField);
         this.lotGenerator = new LotGenerator(this.lotParams);
@@ -175,7 +179,9 @@ export default class Buildings {
         this.preGenerateCallback();
         this._models = new BuildingModels([]);
         this.lotGenerator.reset();
-        const g = new Graph(this.allStreamlines, this.dstep, true);
+        // deleteDangling=false: the in-construction recursive deletion corrupts adjacency and
+        // makes the polygon walk abandon large faces. PolygonFinder.pruneDeadEnds handles stubs cleanly.
+        const g = new Graph(this.allStreamlines, this.dstep, false);
 
         this.polygonFinder = new PolygonFinder(g.nodes, this.buildingParams, this.tensorField);
         this.polygonFinder.findPolygons();

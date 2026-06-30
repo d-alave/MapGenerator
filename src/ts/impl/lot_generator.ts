@@ -7,6 +7,8 @@ export interface LotParams {
     roadSetback: number;
     lotGap: number;
     alleyWidth: number;
+    deepLots: boolean;
+    maxLotDepth: number;
 }
 
 interface RoadSegment {
@@ -19,8 +21,10 @@ export default class LotGenerator {
     private _lots: Vector[][] = [];
     private roadSegments: RoadSegment[] = [];
 
-    // Wide roads (main + coastline, drawn at mainWidth=5) need generous clearance.
-    private static readonly WIDE_ROAD_CLEAR = 6;
+    // Wide roads (main + coastline, drawn at mainWidth=5 => visual half-width incl. outline ≈ 2.75).
+    // Clearance only needs to exceed that by a small margin; larger values reject legitimate
+    // frontage lots (which sit ~4 units from their own road centreline) and leave empty strips.
+    private static readonly WIDE_ROAD_CLEAR = 3.5;
     // Narrow roads (minor hw≈1, major hw≈2) — small clearance, only rejects curve bulge.
     // Normal frontage lots sit ~4 units from their own road centreline, so they pass.
     private static readonly NARROW_ROAD_CLEAR = 2.5;
@@ -36,16 +40,14 @@ export default class LotGenerator {
         this._lots = [];
         this.buildRoadSegments(allStreamlines ?? [], mainRoadStreamlines ?? []);
 
-        let empty = 0;
         for (const block of blocks) {
             if (block.length < 3) continue;
             try {
-                if (!this.fillBlock(block)) empty++;
+                this.fillBlock(block);
             } catch (e) {
                 log.error('LotGenerator: fillBlock error', e);
             }
         }
-        log.warn(`LotGenerator: ${empty}/${blocks.length} blocks produced no lots`);
     }
 
     private buildRoadSegments(allStreamlines: Vector[][], wideStreamlines: Vector[][]): void {
@@ -68,82 +70,60 @@ export default class LotGenerator {
     // Fill strategy
     // -------------------------------------------------------------------------
 
+    // Real blocks (bounded by minor roads, dsep≈20) are well under this. The planar graph's
+    // outer face is the whole map and would otherwise get a ring of lots around the map edge.
+    private static readonly MAX_BLOCK_AREA = 100000;
+
     private fillBlock(block: Vector[]): boolean {
         const s = this.params.lotSize;
-        if (PolygonUtil.calcPolygonArea(block) < s * s) return false;
-
-        const allPlaced: Vector[][] = [];
-
-        // Outer ring: lots facing the block perimeter (= real roads)
-        const outer = this.placeRingLots(block, allPlaced);
-        allPlaced.push(...outer);
-
-        // Interior: shrink by one strip depth to find leftover space
-        const stripDepth = s + this.params.roadSetback;
-        const interior = PolygonUtil.resizeGeometry(block, -stripDepth, true);
-        if (interior.length >= 3 && PolygonUtil.calcPolygonArea(interior) >= s * s) {
-            this.fillInteriorWithAlley(interior, allPlaced, 0);
+        const area = PolygonUtil.calcPolygonArea(block);
+        if (area < s * s) return false;
+        if (area > LotGenerator.MAX_BLOCK_AREA) {
+            // Only the planar graph's outer (whole-map) face should ever be this large.
+            return false;
         }
 
-        this._lots.push(...allPlaced);
-        return allPlaced.length > 0;
+        // Perimeter ring only: every lot faces a real road. Block interiors are left as
+        // backyard (real blocks don't pack the centre with road-less lots).
+        const placed = this.placeRingLots(block, []);
+
+        // Fallback: irregular/slanted blocks can reject every edge's axis-aligned lot even
+        // when a square fits. Drop in a single centre lot so the block isn't left bare.
+        if (placed.length === 0) {
+            const centre = this.placeCentreLot(block);
+            if (centre) placed.push(centre);
+        }
+
+        this._lots.push(...placed);
+        return placed.length > 0;
     }
 
-    // Split the interior polygon down the middle, fill each half.
-    // The gap between the two halves' inward-facing lots is the implicit alley.
-    private fillInteriorWithAlley(poly: Vector[], allPlaced: Vector[][], depth: number): void {
-        // One split level only: outer ring + two interior rows facing a shared alley gap.
-        // Deeper recursion buries lots with no plausible access.
-        if (depth > 0) return;
+    // Try a square centred on the block, tested against each edge's orientation.
+    private placeCentreLot(block: Vector[]): Vector[] | null {
         const s = this.params.lotSize;
+        const half = s / 2;
+        const c = PolygonUtil.averagePoint(block);
 
-        const halves = this.splitAtCentroid(poly);
-        if (!halves) return;
-
-        for (const half of halves) {
-            if (half.length < 3 || PolygonUtil.calcPolygonArea(half) < s * s) continue;
-
-            // Lots from all edges of this half — the cut edge faces the alley
-            const halfLots = this.placeRingLots(half, allPlaced);
-            allPlaced.push(...halfLots);
-
-            // Recurse into the interior of this half
-            const stripDepth = s + this.params.roadSetback;
-            const inner = PolygonUtil.resizeGeometry(half, -stripDepth, true);
-            if (inner.length >= 3 && PolygonUtil.calcPolygonArea(inner) >= s * s) {
-                this.fillInteriorWithAlley(inner, allPlaced, depth + 1);
+        for (let i = 0; i < block.length; i++) {
+            const diff = block[(i + 1) % block.length].clone().sub(block[i]);
+            const len = diff.length();
+            if (len < 1e-6) continue;
+            const along = diff.multiplyScalar(1 / len);
+            const normal = new Vector(-along.y, along.x);
+            const lot = [
+                c.clone().sub(along.clone().multiplyScalar(half)).sub(normal.clone().multiplyScalar(half)),
+                c.clone().add(along.clone().multiplyScalar(half)).sub(normal.clone().multiplyScalar(half)),
+                c.clone().add(along.clone().multiplyScalar(half)).add(normal.clone().multiplyScalar(half)),
+                c.clone().sub(along.clone().multiplyScalar(half)).add(normal.clone().multiplyScalar(half)),
+            ];
+            // Only guard wide roads here: being inside the (already road-shrunk) block
+            // guarantees narrow-road clearance, so the full check would needlessly reject
+            // valid lots in small blocks.
+            if (this.allCornersInside(lot, block) && !this.tooCloseToWideRoads(lot)) {
+                return lot;
             }
         }
-    }
-
-    // Splits a polygon at its bounding-box centroid, cutting along the longer axis.
-    // Wide polygon → horizontal cut (top + bottom halves).
-    // Tall polygon → vertical cut (left + right halves).
-    private splitAtCentroid(poly: Vector[]): [Vector[], Vector[]] | null {
-        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-        for (const v of poly) {
-            if (v.x < minX) minX = v.x;
-            if (v.x > maxX) maxX = v.x;
-            if (v.y < minY) minY = v.y;
-            if (v.y > maxY) maxY = v.y;
-        }
-        const cx = (minX + maxX) / 2;
-        const cy = (minY + maxY) / 2;
-        const ext = Math.max(maxX - minX, maxY - minY) + 100;
-
-        // Cut perpendicular to the shorter axis (= along the longer axis)
-        let p1: Vector, p2: Vector;
-        if ((maxX - minX) >= (maxY - minY)) {
-            // Wide: horizontal cut at y = cy
-            p1 = new Vector(minX - ext, cy);
-            p2 = new Vector(maxX + ext, cy);
-        } else {
-            // Tall: vertical cut at x = cx
-            p1 = new Vector(cx, minY - ext);
-            p2 = new Vector(cx, maxY + ext);
-        }
-
-        return PolygonUtil.splitPolygon(poly, p1, p2);
+        return null;
     }
 
     // -------------------------------------------------------------------------
@@ -166,33 +146,54 @@ export default class LotGenerator {
             const ln = new Vector(-along.y, along.x);
             const rn = new Vector(along.y, -along.x);
 
-            // Determine inward normal once for the whole edge (test at midpoint)
-            const inward = this.findInwardNormal(a, along, s, edgeLen, ln, rn, block);
+            // Which perpendicular points into the block (probe a point just inside the edge)
+            const inward = this.findInwardNormal(a, b, ln, rn, block);
             if (!inward) continue;
 
-            const setback = Math.max(0.01, this.params.roadSetback);
+            const positions = this.computePositions(edgeLen, s, gap);
 
-            for (const t of this.computePositions(edgeLen, s, gap)) {
-                const lot = this.makeLot(a, along, s, setback, t, inward);
-                if (!this.allCornersInside(lot, block)) continue;
-                if (this.tooCloseToRoads(lot)) continue;
-                if (this.overlapsAny(lot, existingLots) || this.overlapsAny(lot, placed)) continue;
-                placed.push(lot);
+            // Adaptive setback: use the configured setback first (normal blocks + coast
+            // frontage unchanged), and only fall back to shallower front yards if nothing fits.
+            // Small/irregular blocks then get lots instead of being left empty.
+            for (const sb of this.setbackCandidates()) {
+                const edgeLots: Vector[][] = [];
+                for (const t of positions) {
+                    const blockers = existingLots.concat(placed, edgeLots);
+                    const lot = this.params.deepLots
+                        ? this.makeDeepLot(a, along, s, sb, t, inward, block, blockers)
+                        : this.makeLot(a, along, s, sb, t, inward);
+                    if (!lot) continue;
+                    if (!this.allCornersInside(lot, block)) continue;
+                    if (this.tooCloseToRoads(lot)) continue;
+                    if (this.overlapsAny(lot, existingLots) || this.overlapsAny(lot, placed) || this.overlapsAny(lot, edgeLots)) continue;
+                    edgeLots.push(lot);
+                }
+                if (edgeLots.length > 0) {
+                    placed.push(...edgeLots);
+                    break;
+                }
             }
         }
 
         return placed;
     }
 
-    // Test at edge midpoint — more robust than t=0 near acute corners
-    private findInwardNormal(
-        edgeStart: Vector, along: Vector, s: number, edgeLen: number,
-        ln: Vector, rn: Vector, block: Vector[]
-    ): Vector | null {
-        const testT = Math.max(0, edgeLen / 2 - s / 2);
-        const setback = this.params.roadSetback;
-        if (this.allCornersInside(this.makeLot(edgeStart, along, s, setback, testT, ln), block)) return ln;
-        if (this.allCornersInside(this.makeLot(edgeStart, along, s, setback, testT, rn), block)) return rn;
+    // Front-yard depths to try, deepest first. Floor of 0.5 keeps the lot front clear of
+    // a shrunk block edge's own road; deeper values are preferred when the block can fit them.
+    private setbackCandidates(): number[] {
+        const base = Math.max(0.5, this.params.roadSetback);
+        const out = [base];
+        if (base > 1) out.push(1);
+        if (base > 0.5) out.push(0.5);
+        return out;
+    }
+
+    // Probe a point 1 unit inward from the edge midpoint; whichever normal lands inside wins.
+    // More robust on small blocks than building a full test-lot.
+    private findInwardNormal(a: Vector, b: Vector, ln: Vector, rn: Vector, block: Vector[]): Vector | null {
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        if (PolygonUtil.insidePolygon(mid.clone().add(ln), block)) return ln;
+        if (PolygonUtil.insidePolygon(mid.clone().add(rn), block)) return rn;
         return null;
     }
 
@@ -231,20 +232,77 @@ export default class LotGenerator {
         return false;
     }
 
+    // Like tooCloseToRoads but ignores narrow roads — used by the centre-lot fallback,
+    // where being inside the road-shrunk block already guarantees narrow-road clearance.
+    private tooCloseToWideRoads(lot: Vector[]): boolean {
+        if (this.roadSegments.length === 0) return false;
+        const wideSq = LotGenerator.WIDE_ROAD_CLEAR ** 2;
+        const c = PolygonUtil.averagePoint(lot);
+        const reachSq = (LotGenerator.LOT_REACH + LotGenerator.WIDE_ROAD_CLEAR) ** 2;
+        for (const seg of this.roadSegments) {
+            if (seg.clearSq < wideSq) continue; // narrow road — skip
+            if (this.ptSegDistSq(c, seg.a, seg.b) > reachSq) continue;
+            for (const corner of lot) {
+                if (this.ptSegDistSq(corner, seg.a, seg.b) < seg.clearSq) return true;
+            }
+        }
+        return false;
+    }
+
     // -------------------------------------------------------------------------
     // Geometry helpers
     // -------------------------------------------------------------------------
 
     private makeLot(edgeStart: Vector, along: Vector, s: number, setback: number, t: number, normal: Vector): Vector[] {
+        return this.makeRect(edgeStart, along, s, setback, t, normal, s);
+    }
+
+    // Rectangle of given frontage width and inward depth.
+    private makeRect(edgeStart: Vector, along: Vector, width: number, setback: number, t: number, normal: Vector, depth: number): Vector[] {
         const origin = edgeStart.clone()
             .add(along.clone().multiplyScalar(t))
             .add(normal.clone().multiplyScalar(setback));
         return [
             origin.clone(),
-            origin.clone().add(along.clone().multiplyScalar(s)),
-            origin.clone().add(along.clone().multiplyScalar(s)).add(normal.clone().multiplyScalar(s)),
-            origin.clone().add(normal.clone().multiplyScalar(s)),
+            origin.clone().add(along.clone().multiplyScalar(width)),
+            origin.clone().add(along.clone().multiplyScalar(width)).add(normal.clone().multiplyScalar(depth)),
+            origin.clone().add(normal.clone().multiplyScalar(depth)),
         ];
+    }
+
+    // Deep lot: frontage width = lotSize, depth extends inward toward the block centre
+    // (capped at half the distance to the opposite boundary so opposing rows meet in the
+    // middle, and at maxLotDepth). Shrinks depth until it fits inside the block and clears
+    // already-placed lots. Returns null if not even a minimal-depth lot fits.
+    private makeDeepLot(
+        edgeStart: Vector, along: Vector, s: number, setback: number, t: number,
+        inward: Vector, block: Vector[], blockers: Vector[][]
+    ): Vector[] | null {
+        const frontCentre = edgeStart.clone()
+            .add(along.clone().multiplyScalar(t + s / 2))
+            .add(inward.clone().multiplyScalar(setback));
+        const toOpposite = this.rayDepth(frontCentre, inward, block);
+        const cap = Math.min(this.params.maxLotDepth, toOpposite * 0.5);
+
+        for (let depth = cap; depth >= s; depth -= 1) {
+            const lot = this.makeRect(edgeStart, along, s, setback, t, inward, depth);
+            if (!this.allCornersInside(lot, block)) continue;
+            if (this.overlapsAny(lot, blockers)) continue;
+            return lot;
+        }
+        return null;
+    }
+
+    // Distance from a point inward along the normal until it leaves the block.
+    private rayDepth(from: Vector, normal: Vector, block: Vector[]): number {
+        const step = 1;
+        const maxMarch = 300;
+        let d = 0;
+        while (d < maxMarch) {
+            if (!PolygonUtil.insidePolygon(from.clone().add(normal.clone().multiplyScalar(d + step)), block)) break;
+            d += step;
+        }
+        return d;
     }
 
     private allCornersInside(lot: Vector[], block: Vector[]): boolean {

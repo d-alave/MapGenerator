@@ -148,12 +148,16 @@ class Main {
      * Generate an entire map with no control over the process
      */
     generate(): void {
+        // Re-seed before every generation so the same seed reproduces the same map
+        Util.setSeed(this.seed);
+        this.tensorField.reseed(this.seed);
+
         if (!this.firstGenerate) {
             this.tensorField.setRecommended();
         } else {
             this.firstGenerate = false;
         }
-        
+
         this.mainGui.generateEverything();
     }
 

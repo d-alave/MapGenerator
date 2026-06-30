@@ -95,12 +95,20 @@ export default class PolygonFinder {
     }
 
     private stepShrink(polygon: Vector[]): boolean {
-        const shrunk = PolygonUtil.resizeGeometry(polygon, -this.params.shrinkSpacing);
-        if (shrunk.length > 0) {
-            this._shrunkPolygons.push(shrunk)
-            return true;
+        // jsts buffer can return non-simple geometry (=> []) on large/irregular polygons,
+        // which would silently drop the block. Retry with smaller offsets, then keep the raw
+        // polygon as a last resort so the block is never lost (lot-level road clearance still applies).
+        for (const factor of [1, 0.5, 0.25]) {
+            const shrunk = PolygonUtil.resizeGeometry(polygon, -this.params.shrinkSpacing * factor);
+            if (shrunk.length > 0) {
+                this._shrunkPolygons.push(shrunk);
+                return true;
+            }
         }
-        return false;
+        // All offsets failed (non-simple geometry) — keep the raw polygon so the block
+        // isn't lost; lot-level road clearance still prevents overlap.
+        this._shrunkPolygons.push(polygon);
+        return true;
     }
 
     async divide(animate=false): Promise<void> {
@@ -147,6 +155,26 @@ export default class PolygonFinder {
         return false;
     }
 
+    /**
+     * Iteratively strips degree-1 (dead-end) nodes so the polygon walk never hits a dead end.
+     * Mutates this finder's node graph only (a throwaway graph built per generation).
+     */
+    private pruneDeadEnds(): void {
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (const node of this.nodes) {
+                if (node.adj.length === 1) {
+                    const neighbor = node.adj[0];
+                    const idx = neighbor.adj.indexOf(node);
+                    if (idx >= 0) neighbor.adj.splice(idx, 1);
+                    node.adj = [];
+                    changed = true;
+                }
+            }
+        }
+    }
+
     findPolygons(): void {
         // Node
         // x, y, value (Vector2), adj (list of node refs)
@@ -158,8 +186,12 @@ export default class PolygonFinder {
         // If edge already traversed in this direction, this polygon has already been found
         this._shrunkPolygons = [];
         this._dividedPolygons = [];
+
+        // Dead-end road stubs (degree-1 chains) make the rightmost-turn walk return null and
+        // abandon the whole enclosing block. Prune them first so those blocks can be traced.
+        this.pruneDeadEnds();
+
         const polygons = [];
-        let rejectedByLength = 0;
 
         for (const node of this.nodes) {
             if (node.adj.length < 2) continue;
@@ -168,13 +200,8 @@ export default class PolygonFinder {
                 if (polygon !== null && polygon.length < this.params.maxLength) {
                     this.removePolygonAdjacencies(polygon);
                     polygons.push(polygon.map(n => n.value.clone()));
-                } else if (polygon !== null) {
-                    rejectedByLength++;
                 }
             }
-        }
-        if (rejectedByLength > 0) {
-            log.warn(`PolygonFinder: ${rejectedByLength} polygons rejected (>= maxLength ${this.params.maxLength} vertices), kept ${polygons.length}`);
         }
 
         this._polygons = this.filterPolygonsByWater(polygons);

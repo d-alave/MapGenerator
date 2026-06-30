@@ -240,6 +240,10 @@ export default class MainGUI {
     }
 
     async generateEverything() {
+        // Re-seed before every full generation so the same seed reproduces the same map
+        Util.setSeed(Util.seed);
+        this.tensorField.reseed(Util.seed);
+
         this.coastline.generateRoads();
         await this.mainRoads.generateRoads();
         await this.majorRoads.generateRoads(this.animate);
